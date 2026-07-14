@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WebRTC ハンズオン ｜ サーバーなしでP2Pビデオ通信</title>
+<style>
+  :root{
+    --blue:#2563a6; --blue-d:#17436f; --gold:#f4a000;
+    --ink:#1a2430; --mut:#5b6b7a; --line:#dce3ea;
+    --bg:#eef2f6; --card:#ffffff; --ok:#1f9d55; --warn:#b45309;
+    --host:#2563a6; --srflx:#c026d3; --relay:#b45309;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; font-family:"Segoe UI","Hiragino Kaku Gothic ProN",Meiryo,system-ui,sans-serif;
+    background:var(--bg); color:var(--ink); line-height:1.6;
+  }
+  header{
+    background:linear-gradient(90deg,var(--blue-d),var(--blue));
+    color:#fff; padding:18px 20px; border-bottom:4px solid var(--gold);
+  }
+  header h1{margin:0; font-size:20px; letter-spacing:.02em}
+  header p{margin:4px 0 0; font-size:13px; opacity:.9}
+  .wrap{max-width:1040px; margin:0 auto; padding:20px}
+  .videos{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:16px}
+  @media(max-width:720px){.videos{grid-template-columns:1fr}}
+  .vbox{background:#0d1520; border-radius:10px; overflow:hidden; position:relative; aspect-ratio:4/3}
+  .vbox video{width:100%; height:100%; object-fit:cover; background:#0d1520}
+  .vbox .tag{
+    position:absolute; left:8px; top:8px; background:rgba(0,0,0,.55);
+    color:#fff; font-size:12px; padding:3px 8px; border-radius:6px
+  }
+  .card{background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:14px}
+  .card h2{margin:0 0 4px; font-size:16px; display:flex; align-items:center; gap:10px}
+  .num{
+    flex:0 0 auto; width:26px; height:26px; border-radius:50%;
+    background:var(--gold); color:#3a2a00; font-weight:700; font-size:14px;
+    display:grid; place-items:center
+  }
+  .card .hint{color:var(--mut); font-size:13px; margin:2px 0 12px}
+  button{
+    font:inherit; font-weight:600; cursor:pointer; border:0; border-radius:8px;
+    padding:10px 16px; background:var(--blue); color:#fff; transition:.15s;
+  }
+  button:hover:not(:disabled){background:var(--blue-d)}
+  button:disabled{background:#b6c2ce; cursor:not-allowed}
+  button.ghost{background:#eaf1f8; color:var(--blue-d)}
+  button.ghost:hover:not(:disabled){background:#dbe8f5}
+  textarea{
+    width:100%; min-height:70px; margin-top:8px; padding:10px; font-size:12px;
+    font-family:"SFMono-Regular",Consolas,monospace; border:1px solid var(--line);
+    border-radius:8px; resize:vertical; background:#fbfcfd
+  }
+  .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+  .paths{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media(max-width:720px){.paths{grid-template-columns:1fr}}
+  .paths .card{margin:0; border-top:4px solid var(--blue)}
+  .paths .card.b{border-top-color:var(--srflx)}
+  .badge{display:inline-block; font-size:11px; padding:2px 8px; border-radius:20px; font-weight:700}
+  .badge.a{background:#e8f0f9; color:var(--blue-d)}
+  .badge.b{background:#fbe8fc; color:#86198f}
+  #ice{list-style:none; margin:0; padding:0; font-size:13px}
+  #ice li{padding:6px 0; border-bottom:1px dashed var(--line); display:flex; gap:8px; align-items:baseline}
+  #ice li:last-child{border:0}
+  .chip{font-size:11px; font-weight:700; padding:2px 7px; border-radius:5px; color:#fff; flex:0 0 auto}
+  .chip.host{background:var(--host)} .chip.srflx{background:var(--srflx)} .chip.relay{background:var(--relay)}
+  .ip{font-family:monospace}
+  .lab{color:var(--mut); font-size:12px}
+  #status{font-weight:700}
+  .stbar{background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:14px}
+  details{background:#fffaf0; border:1px solid #f4dfb0; border-radius:8px; padding:10px 14px; margin-bottom:14px}
+  summary{cursor:pointer; font-weight:700; color:var(--warn)}
+  details p{margin:8px 0 0; font-size:13px; color:#6b5324}
+  code{background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>WebRTC ハンズオン ── サーバーなしでP2Pビデオ通信</h1>
+  <p>資料 p.19〜21：ブラウザ同士がSTUNで自分の姿を知り、シグナリング（＝下のコピペ）を経てPeer-to-Peerでつながる</p>
+</header>
+
+<div class="wrap">
+
+  <div class="stbar">状態：<span id="status">カメラ未起動</span></div>
+
+  <div class="videos">
+    <div class="vbox"><video id="local" autoplay playsinline muted></video><span class="tag">自分のカメラ</span></div>
+    <div class="vbox"><video id="remote" autoplay playsinline></video><span class="tag">相手のカメラ</span></div>
+  </div>
+
+  <!-- STEP 0 -->
+  <div class="card">
+    <h2><span class="num">0</span>カメラを起動する（2人とも）</h2>
+    <p class="hint">最初にカメラとマイクの使用を許可してください。許可すると左に自分の映像が出ます。</p>
+    <button id="btnCam">カメラを起動</button>
+  </div>
+
+  <!-- 分岐 -->
+  <div class="paths">
+    <!-- 招待する側 -->
+    <div class="card">
+      <div style="margin-bottom:8px"><span class="badge a">招待する人（発信）</span></div>
+      <h2><span class="num">1</span>招待コードを作る</h2>
+      <p class="hint">ボタンを押すと「招待コード」ができます。全部コピーして相手に送ってください（Teamsチャットなど）。</p>
+      <button id="btnOffer" disabled>招待コードを作る</button>
+      <textarea id="offerOut" placeholder="ここに招待コードが出ます → 相手に送る" readonly></textarea>
+
+      <h2 style="margin-top:14px"><span class="num">3</span>応答コードを貼って接続</h2>
+      <p class="hint">相手から返ってきた「応答コード」を貼り付けて接続ボタンを押すと、右に相手の映像が出ます。</p>
+      <textarea id="answerIn" placeholder="相手からの応答コードをここに貼る"></textarea>
+      <div class="row" style="margin-top:8px"><button id="btnConnect" disabled>接続する</button></div>
+    </div>
+
+    <!-- 招待される側 -->
+    <div class="card b">
+      <div style="margin-bottom:8px"><span class="badge b">招待される人（応答）</span></div>
+      <h2><span class="num">2</span>招待コードを貼って応答コードを作る</h2>
+      <p class="hint">相手からの「招待コード」を貼り付けてボタンを押すと「応答コード」ができます。それを相手に送り返してください。</p>
+      <textarea id="offerIn" placeholder="相手からの招待コードをここに貼る"></textarea>
+      <div class="row" style="margin-top:8px"><button id="btnAnswer" disabled>応答コードを作る</button></div>
+      <textarea id="answerOut" placeholder="ここに応答コードが出ます → 相手に送り返す" readonly></textarea>
+    </div>
+  </div>
+
+  <!-- ICE 候補 -->
+  <div class="card">
+    <h2><span class="num">i</span>自分の「見え方」（ICE候補）</h2>
+    <p class="hint">STUNサーバーに問い合わせて分かった、自分のアドレスの一覧です。資料の A / A' がここに出ます。</p>
+    <ul id="ice"><li class="lab">まだありません（招待コード／応答コードを作ると集まります）</li></ul>
+  </div>
+
+  <details>
+    <summary>うまくつながらない時は（教員向けメモ）</summary>
+    <p>
+    ① 大学Wi-Fiの「端末間分離（AP isolation）」で学生同士の直接通信が遮断されることがあります。その場合はスマホのテザリングでペアを作るか、
+    下のフォールバックを使ってください。<br>
+    ② <b>1台で試すフォールバック：</b>このページを2つのタブで開き、片方を「招待する人」、もう片方を「招待される人」にすれば1人でも接続を体験できます（loopback）。<br>
+    ③ ブラウザのアドレスバーに <code>chrome://webrtc-internals</code> と入れると、実際のICE候補やDTLSの様子が観察できます。<br>
+    ④ このデモにTURNサーバーは含みません（NAT越えできない環境では直結が失敗します）。授業では「同じLAN上なら直結できる」ことの確認が主目的です。
+    </p>
+  </details>
+
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const STUN = { iceServers:[{ urls:'stun:stun.l.google.com:19302' }] };
+  let pc = null, localStream = null;
+  const iceList = $('ice');
+
+  const setStatus = t => $('status').textContent = t;
+
+  // ---- Unicode-safe base64 ----
+  const enc = obj => btoa(unescape(encodeURIComponent(JSON.stringify(obj))));
+  const dec = str => JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
+
+  // ---- STEP 0: camera ----
+  $('btnCam').onclick = async () => {
+    try{
+      localStream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+      $('local').srcObject = localStream;
+      $('btnCam').disabled = true;
+      $('btnOffer').disabled = false;
+      $('btnAnswer').disabled = false;
+      setStatus('カメラ起動済み ── 発信または応答を選んでください');
+    }catch(e){
+      setStatus('カメラを起動できませんでした：' + e.message);
+      alert('カメラ／マイクの使用を許可してください。\n（HTTPSまたはlocalhostが必要です）');
+    }
+  };
+
+  // ---- create a fresh peer connection ----
+  function makePc(){
+    if(iceList.querySelector('.lab')) iceList.innerHTML = '';
+    const c = new RTCPeerConnection(STUN);
+    localStream.getTracks().forEach(t => c.addTrack(t, localStream));
+    c.ontrack = e => { $('remote').srcObject = e.streams[0]; };
+    c.onicecandidate = e => { if(e.candidate) showCandidate(e.candidate); };
+    c.onconnectionstatechange = () => {
+      const s = c.connectionState;
+      if(s==='connected') setStatus('✅ 接続しました（Peer-to-Peer）');
+      else if(s==='connecting') setStatus('接続中…');
+      else if(s==='failed') setStatus('❌ 接続失敗（NAT越えできない環境かもしれません）');
+      else if(s==='disconnected') setStatus('切断されました');
+    };
+    return c;
+  }
+
+  // ---- show an ICE candidate with a friendly label ----
+  const seen = new Set();
+  function showCandidate(cand){
+    const s = cand.candidate;                 // "candidate:... typ host 192.168.x.x ..."
+    const typ = (s.match(/ typ (\w+)/)||[])[1] || '?';
+    const ipm = s.match(/(\d{1,3}(?:\.\d{1,3}){3}|[a-f0-9:]+:[a-f0-9:]+)/i);
+    const ip = ipm ? ipm[1] : '(隠れIP)';
+    const key = typ + ip;
+    if(seen.has(key)) return; seen.add(key);
+    const labels = {
+      host:  ['host',  'ローカルIP（資料の A）'],
+      srflx: ['srflx', 'グローバルIP＝STUNで判明した外から見た自分（資料の A\')'],
+      relay: ['relay', 'TURN経由（このデモでは通常出ません）'],
+      prflx: ['prflx', 'ピア由来'],
+    };
+    const [chip, note] = labels[typ] || [typ, ''];
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="chip ${typ}">${chip}</span><span class="ip">${ip}</span><span class="lab">${note}</span>`;
+    iceList.appendChild(li);
+  }
+
+  // ---- wait until ICE gathering completes (no trickle for manual signaling) ----
+  function waitIce(c){
+    return new Promise(res => {
+      if(c.iceGatheringState==='complete') return res();
+      const done = () => { c.removeEventListener('icegatheringstatechange', ck); res(); };
+      const ck = () => { if(c.iceGatheringState==='complete') done(); };
+      c.addEventListener('icegatheringstatechange', ck);
+      setTimeout(done, 3000); // safety timeout
+    });
+  }
+
+  // ---- STEP 1: caller makes offer ----
+  $('btnOffer').onclick = async () => {
+    pc = makePc();
+    setStatus('招待コードを作成中…（自分の見え方を調べています）');
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitIce(pc);
+    $('offerOut').value = enc(pc.localDescription);
+    $('offerOut').select();
+    $('btnConnect').disabled = false;
+    $('btnOffer').disabled = true;
+    setStatus('招待コードができました ── コピーして相手に送ってください');
+  };
+
+  // ---- STEP 2: callee makes answer ----
+  $('btnAnswer').onclick = async () => {
+    let offer;
+    try{ offer = dec($('offerIn').value); }
+    catch(e){ return alert('招待コードが正しくありません。全部貼り付けたか確認してください。'); }
+    pc = makePc();
+    setStatus('応答コードを作成中…');
+    await pc.setRemoteDescription(offer);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitIce(pc);
+    $('answerOut').value = enc(pc.localDescription);
+    $('answerOut').select();
+    $('btnAnswer').disabled = true;
+    setStatus('応答コードができました ── 相手に送り返してください');
+  };
+
+  // ---- STEP 3: caller receives answer ----
+  $('btnConnect').onclick = async () => {
+    let answer;
+    try{ answer = dec($('answerIn').value); }
+    catch(e){ return alert('応答コードが正しくありません。全部貼り付けたか確認してください。'); }
+    await pc.setRemoteDescription(answer);
+    $('btnConnect').disabled = true;
+    setStatus('相手の情報を受け取りました ── 接続を確立しています…');
+  };
+</script>
+</body>
+</html>
